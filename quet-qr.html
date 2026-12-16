@@ -42,7 +42,7 @@ async function check(key){
     if(r.status==='ok'){show('✅ Mời vào: '+r.name,'ok');navigator.vibrate&&navigator.vibrate(150);}
     else if(r.status==='dup')show('⚠️ '+r.name+' đã check-in lúc '+r.time,'dup');
     else show('❌ '+(r.message||'Không tìm thấy đăng ký này.'),'err');
-  }catch(e){show('❌ Không kết nối được. Kiểm tra mạng và URL.','err');}
+  }catch(e){show('❌ Không kết nối được: ' + e.message,'err');}
   busy=false;
 }
 async function start(){
