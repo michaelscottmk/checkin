@@ -1,0 +1,65 @@
+<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quét QR check-in</title>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#232a63;font:16px/1.5 "Be Vietnam Pro",sans-serif;color:#1c1f3a;padding:24px 16px}
+main{max-width:480px;margin:auto}header{color:#fff;margin-bottom:24px}h1{font-size:2rem;line-height:1.2;margin:0 0 8px}
+.box{background:#fff;border-radius:16px;padding:24px;border-top:10px solid #ffb627}
+label{display:block;font-weight:600;margin-bottom:16px}
+input,select{display:block;width:100%;font:inherit;padding:12px;margin-top:6px;border:1px solid #9a9db8;border-radius:8px}
+button{width:100%;font:inherit;font-weight:600;padding:14px;border:0;border-radius:8px;background:#ffb627;color:#1c1f3a;cursor:pointer}
+button:disabled{opacity:.6}:focus-visible{outline:3px solid #4455d6}
+#msg{font-weight:600;margin:16px 0 0;padding:12px;border-radius:8px}#msg:empty{display:none}
+.ok{background:#d9f4df}.dup{background:#fff0c2}.err{background:#fde0e0}
+</style>
+</head><body><main>
+<header><h1>Quét QR check-in</h1></header>
+<div class="box">
+<details id="cfg"><summary>Cài đặt (nhập 1 lần)</summary>
+<label>URL Apps Script (/exec)<input id="u" type="url"></label>
+<label>Mã PIN của BTC<input id="p" type="password" inputmode="numeric"></label></details>
+<div id="cam"></div>
+<p id="msg" role="status"></p>
+<button id="next">Bắt đầu quét</button>
+<form id="f"><label>Hoặc nhập mã / email<input id="k" required></label><button>Check-in</button></form>
+</div></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+['u','p'].forEach(i=>{try{$(i).value=localStorage.getItem(i)||''}catch(e){}
+  $(i).onchange=()=>{try{localStorage.setItem(i,$(i).value.trim())}catch(e){}}});
+$('cfg').open=!$('u').value||!$('p').value;
+let scanner,busy=false;
+function show(t,c){$('msg').textContent=t;$('msg').className=c;}
+async function check(key){
+  if(busy)return;
+  if(!$('u').value||!$('p').value){$('cfg').open=true;return show('Hãy nhập URL và PIN trước.','err');}
+  busy=true;show('Đang kiểm tra...','dup');
+  try{
+    const res=await fetch($('u').value.trim(),{method:'POST',body:JSON.stringify({key:key,pin:$('p').value})});
+    const r=await res.json();
+    if(r.status==='ok'){show('✅ Mời vào: '+r.name,'ok');navigator.vibrate&&navigator.vibrate(150);}
+    else if(r.status==='dup')show('⚠️ '+r.name+' đã check-in lúc '+r.time,'dup');
+    else show('❌ '+(r.message||'Không tìm thấy đăng ký này.'),'err');
+  }catch(e){show('❌ Không kết nối được. Kiểm tra mạng và URL.','err');}
+  busy=false;
+}
+async function start(){
+  $('next').hidden=true;show('','');
+  try{
+    scanner=scanner||new Html5Qrcode('cam');
+    await scanner.start({facingMode:'environment'},{fps:10,qrbox:240},async text=>{
+      if(busy||!$('next').hidden)return;
+      scanner.pause(true);$('next').hidden=false;$('next').textContent='Quét khách tiếp theo';
+      await check(text);
+    });
+  }catch(e){$('next').hidden=false;show('Không mở được camera. Hãy cấp quyền camera cho trình duyệt.','err');}
+}
+$('next').onclick=()=>{
+  if(busy)return;
+  if(scanner&&scanner.getState()===3){scanner.resume();$('next').hidden=true;show('','');}
+  else start();
+};
+$('f').onsubmit=e=>{e.preventDefault();check($('k').value.trim());};
+</script></body></html>
