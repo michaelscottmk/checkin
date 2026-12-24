@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ký văn bản</title>
+<meta name="claude:search" content="Trang áp chữ ký vào văn bản PDF hoặc ảnh. Tải văn bản và ảnh chữ ký lên, kéo thả, đổi kích thước rồi xuất file PDF đã ký. Công cụ ký tài liệu trực tuyến, tương tự e-signature.">
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#e8ecf1;--panel:#fff;--fg:#17233a;--mute:#5b6880;--ink:#1f45c4;--on:#fff;--line:#c9d1dd;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#121824;--panel:#1b2333;--fg:#e8edf6;--mute:#9aa6bd;--ink:#8aa6ff;--on:#0e1630;--line:#33405a}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#121824;--panel:#1b2333;--fg:#e8edf6;--mute:#9aa6bd;--ink:#8aa6ff;--on:#0e1630;--line:#33405a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 "Be Vietnam Pro",system-ui,sans-serif}
+main{display:grid;grid-template-columns:300px minmax(0,1fr);gap:20px;max-width:1150px;margin:auto;padding:20px}
+@media(max-width:760px){main{grid-template-columns:minmax(0,1fr)}}
+aside{background:var(--panel);border-radius:10px;padding:18px;align-self:start}
+h1{margin:0 0 14px;font-size:24px;color:var(--ink)}
+label{display:block;font-weight:600;margin:14px 0 6px}
+input[type=file],input[type=range]{width:100%;accent-color:var(--ink)}
+.check{font-weight:400}
+button{font:inherit;font-weight:600;padding:9px 12px;border-radius:7px;border:1px solid var(--ink);background:transparent;color:var(--ink);cursor:pointer;width:100%;margin-top:10px}
+button.main{background:var(--ink);color:var(--on)}
+button:disabled{opacity:.4;cursor:default}
+#msg{color:var(--mute);margin:12px 0 0}
+#nav{display:flex;gap:10px;align-items:center;justify-content:center;margin-bottom:10px}
+#nav button{width:auto;margin:0}
+#page{position:relative;margin:auto;width:100%;max-width:800px;background:#fff;box-shadow:0 2px 14px #0003}
+#page canvas{display:block;width:100%}
+#empty{color:#5b6880;text-align:center;padding:120px 24px}
+.sig{position:absolute;cursor:move;touch-action:none;outline:1px dashed #1f45c499}
+.sig.sel{outline:2px solid #1f45c4}
+.sig img{display:block;width:100%;pointer-events:none}
+.sig i{position:absolute;right:-9px;bottom:-9px;width:18px;height:18px;border-radius:50%;background:#1f45c4;cursor:nwse-resize}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<aside>
+<h1>Ký văn bản</h1>
+<label for="doc">1. Văn bản (PDF, Word, Excel, CSV, ảnh)</label>
+<input id="doc" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.ppt,.pptx,image/png,image/jpeg">
+<label for="sigFile">2. Ảnh chữ ký</label>
+<input id="sigFile" type="file" accept="image/*">
+<label class="check"><input id="clean" type="checkbox" checked> Xóa nền trắng của chữ ký</label>
+<button id="add" disabled>Thêm chữ ký vào trang này</button>
+<label for="size">3. Kích thước chữ ký</label>
+<input id="size" type="range" min="5" max="90" value="25" disabled>
+<button id="del" disabled>Xóa chữ ký đang chọn</button>
+<button id="save" class="main" disabled>Xuất file PDF</button>
+<p id="msg" role="status">File được xử lý ngay trên máy bạn.</p>
+</aside>
+<section>
+<div id="nav" hidden><button id="prev">Trang trước</button><span id="num"></span><button id="next">Trang sau</button></div>
+<div id="page"><div id="empty">Tải văn bản lên để bắt đầu.</div><canvas id="cv" hidden></canvas></div>
+</section>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/docx-preview@0.3.5/dist/docx-preview.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let bytes,pdf,cur=1,sig,raw,items=[],sel,name="van-ban",job=0;
+const say=t=>$("msg").textContent=t;
+const loadImg=f=>new Promise((ok,no)=>{const u=URL.createObjectURL(f),i=new Image();i.onload=()=>{URL.revokeObjectURL(u);ok(i)};i.onerror=no;i.src=u});
+function toCanvas(img){const k=Math.min(1,2400/Math.max(img.width,img.height)),c=document.createElement("canvas");c.width=img.width*k;c.height=img.height*k;c.getContext("2d").drawImage(img,0,0,c.width,c.height);return c}
+
+$("doc").onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;say("Đang mở văn bản…");
+  try{
+    let data;
+    if(/pdf$/i.test(f.type)||/\.pdf$/i.test(f.name)){
+      data=new Uint8Array(await f.arrayBuffer());
+      await PDFLib.PDFDocument.load(data);
+    }else if(/\.(docx|xlsx?|csv)$/i.test(f.name)){
+      data=await office(f);
+    }else if(/\.(docx?|pptx?)$/i.test(f.name)){
+      say("File .doc, .ppt, .pptx chưa chuyển được tại đây. Hãy mở file, chọn Lưu dưới dạng PDF rồi tải lên.");return;
+    }else{
+      const c=toCanvas(await loadImg(f)),d=await PDFLib.PDFDocument.create();
+      const im=await d.embedJpg(c.toDataURL("image/jpeg",.92));
+      const w=595,h=w*c.height/c.width;
+      d.addPage([w,h]).drawImage(im,{x:0,y:0,width:w,height:h});
+      data=await d.save();
+    }
+    const p=await pdfjsLib.getDocument({data:data.slice(),isEvalSupported:false}).promise;
+    bytes=data;pdf=p;cur=1;items=[];sel=null;name=f.name.replace(/\.[^.]+$/,"");
+    await render();say((/\.(docx|xlsx?|csv)$/i.test(f.name)?"Bố cục có thể khác bản gốc, hãy xem lại từng trang. ":"")+(sig?"Bấm “Thêm chữ ký vào trang này”.":"Giờ hãy tải ảnh chữ ký lên."));
+  }catch(err){say(err.long?"Bảng tính quá dài (trên 500 dòng). Hãy lưu thành PDF rồi tải lên.":"Không mở được file này. Hãy lưu thành PDF không đặt mật khẩu rồi tải lên.")}
+};
+// Word / Excel -> page images -> PDF
+async function office(f){
+  const box=document.createElement("div");
+  box.style.cssText="position:fixed;left:-20000px;top:0;background:#fff;color:#000";
+  document.body.append(box);
+  try{
+    const d=await PDFLib.PDFDocument.create(),buf=await f.arrayBuffer();
+    if(/docx$/i.test(f.name)){
+      await docx.renderAsync(buf,box,null,{inWrapper:false});
+      for(const s of box.querySelectorAll("section.docx")){
+        const cs=getComputedStyle(s),h=parseFloat(cs.minHeight);
+        await shoot(d,s,h?h/s.offsetWidth:1.414);
+      }
+    }else{
+      const wb=/csv$/i.test(f.name)?XLSX.read(new TextDecoder().decode(buf),{type:"string",raw:true}):XLSX.read(buf);
+      let total=0;
+      for(const n of wb.SheetNames){
+        const rows=XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:false,defval:""});
+        total+=rows.length;
+        if(total>500)throw Object.assign(new Error(),{long:true});
+        const cols=Math.max(0,...rows.map(r=>r.length));
+        for(let i=0;i<rows.length;i+=35){
+          const t=document.createElement("table");
+          t.style.cssText="border-collapse:collapse;min-width:1000px;font:13px sans-serif;background:#fff";
+          rows.slice(i,i+35).forEach(r=>{const tr=t.insertRow();for(let c=0;c<cols;c++){const td=tr.insertCell();td.style.cssText="border:1px solid #999;padding:4px 6px;max-width:320px";td.textContent=r[c]??""}});
+          const w=document.createElement("div");w.style.cssText="display:inline-block;padding:30px;background:#fff";w.append(t);box.replaceChildren(w);
+          await shoot(d,w,.707);
+        }
+      }
+    }
+    if(!d.getPageCount())throw new Error();
+    return await d.save();
+  }finally{box.remove()}
+}
+async function shoot(d,el,ratio){
+  const scale=Math.min(2,Math.sqrt(16e6/(el.offsetWidth*el.offsetHeight)));
+  const c=await html2canvas(el,{scale,backgroundColor:"#fff"}),ph=Math.floor(c.width*ratio),x=c.getContext("2d");
+  const blank=y=>{const a=x.getImageData(0,y,c.width,1).data;for(let i=0;i<a.length;i+=4)if(a[i]<245)return false;return true};
+  for(let y=0;y<c.height-4;){
+    let h=Math.min(ph,c.height-y);
+    if(y+h<c.height){for(let k=h;k>h*.85;k--)if(blank(y+k-1)){h=k;break}}
+    const p=document.createElement("canvas");p.width=c.width;p.height=ph;
+    const g=p.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,p.width,p.height);g.drawImage(c,0,y,c.width,h,0,0,c.width,h);
+    const im=await d.embedJpg(p.toDataURL("image/jpeg",.92)),W=ratio<1?842:595;
+    d.addPage([W,W*ratio]).drawImage(im,{x:0,y:0,width:W,height:W*ratio});
+    y+=h;
+  }
+}
+async function render(){
+  const my=++job,p=await pdf.getPage(cur),v=p.getViewport({scale:1}),vp=p.getViewport({scale:1600/v.width});
+  const c=document.createElement("canvas");c.width=vp.width;c.height=vp.height;
+  await p.render({canvasContext:c.getContext("2d"),viewport:vp}).promise;
+  if(my!==job)return;
+  const cv=$("cv");cv.width=c.width;cv.height=c.height;cv.getContext("2d").drawImage(c,0,0);
+  cv.hidden=false;$("empty").hidden=true;
+  $("nav").hidden=pdf.numPages<2;$("num").textContent=`Trang ${cur}/${pdf.numPages}`;
+  $("prev").disabled=cur===1;$("next").disabled=cur===pdf.numPages;
+  draw();
+}
+$("prev").onclick=()=>{cur--;sel=null;render()};
+$("next").onclick=()=>{cur++;sel=null;render()};
+
+function makeSig(){
+  const c=toCanvas(raw);
+  if($("clean").checked){
+    const x=c.getContext("2d"),d=x.getImageData(0,0,c.width,c.height),a=d.data;
+    for(let i=0;i<a.length;i+=4){const l=.3*a[i]+.59*a[i+1]+.11*a[i+2];if(l>150)a[i+3]*=Math.max(0,(200-l)/50)}
+    x.putImageData(d,0,0);
+  }
+  sig={url:c.toDataURL("image/png"),ratio:c.height/c.width};
+}
+$("sigFile").onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{raw=await loadImg(f);makeSig();draw();say("Đã nhận chữ ký. Bấm “Thêm chữ ký vào trang này”.")}
+  catch(err){say("Không đọc được ảnh. Hãy dùng PNG hoặc JPG.")}
+};
+$("clean").onchange=()=>{if(raw){makeSig();if(sel){Object.assign(sel,sig);fit(sel)}draw()}};
+
+// x, y, w are fractions of the page
+function fit(s){
+  const k=s.ratio*$("cv").width/$("cv").height;
+  s.w=Math.min(Math.max(s.w,.05),.9,1/k);
+  s.x=Math.min(Math.max(s.x,0),1-s.w);
+  s.y=Math.min(Math.max(s.y,0),1-s.w*k);
+}
+function place(el,s){el.style.left=s.x*100+"%";el.style.top=s.y*100+"%";el.style.width=s.w*100+"%"}
+function ui(){
+  $("add").disabled=!(pdf&&sig);$("size").disabled=$("del").disabled=!sel;
+  $("save").disabled=!items.length;if(sel)$("size").value=sel.w*100;
+}
+function draw(){
+  document.querySelectorAll(".sig").forEach(n=>n.remove());
+  if(pdf)items.filter(s=>s.page===cur).forEach(s=>{
+    const el=document.createElement("div"),img=new Image(),h=document.createElement("i");
+    el.className="sig"+(s===sel?" sel":"");img.src=s.url;img.alt="Chữ ký";el.append(img,h);place(el,s);
+    el.onpointerdown=e=>{
+      e.preventDefault();sel=s;ui();
+      document.querySelectorAll(".sig").forEach(n=>n.classList.toggle("sel",n===el));
+      const r=$("page").getBoundingClientRect(),o={...s},grow=e.target===h;
+      el.setPointerCapture(e.pointerId);
+      el.onpointermove=m=>{
+        const dx=(m.clientX-e.clientX)/r.width,dy=(m.clientY-e.clientY)/r.height;
+        if(grow){const k=s.ratio*r.width/r.height;s.w=Math.min(o.w+dx,1-o.x,(1-o.y)/k)}
+        else{s.x=o.x+dx;s.y=o.y+dy}
+        fit(s);place(el,s);$("size").value=s.w*100;
+      };
+      el.onpointerup=el.onpointercancel=()=>el.onpointermove=null;
+    };
+    $("page").append(el);
+  });
+  ui();
+}
+$("add").onclick=()=>{sel={...sig,page:cur,x:.6,y:.75,w:.25};fit(sel);items.push(sel);draw();say("Kéo chữ ký đến vị trí cần ký. Kéo chấm tròn để đổi cỡ.")};
+$("size").oninput=e=>{if(sel){sel.w=e.target.value/100;fit(sel);draw()}};
+$("del").onclick=()=>{items=items.filter(s=>s!==sel);sel=null;draw()};
+
+async function build(){
+  const d=await PDFLib.PDFDocument.load(bytes),cache={};
+  for(const s of items){
+    const vp=(await pdf.getPage(s.page)).getViewport({scale:1});
+    const w=s.w*vp.width,h=w*s.ratio;
+    const [x,y]=vp.convertToPdfPoint(s.x*vp.width,s.y*vp.height+h);
+    cache[s.url]=cache[s.url]||await d.embedPng(s.url);
+    d.getPage(s.page-1).drawImage(cache[s.url],{x,y,width:w,height:h,rotate:PDFLib.degrees(vp.rotation)});
+  }
+  return d.save();
+}
+$("save").onclick=async()=>{
+  $("save").disabled=true;say("Đang tạo file…");
+  try{
+    const blob=new Blob([await build()],{type:"application/pdf"}),filename=name+"-da-ky.pdf";
+    if(window.claude&&window.claude.use){
+      const dl=await window.claude.use("downloads");
+      if(!dl){say("Chế độ xem này không cho tải file. Hãy mở trang bằng tài khoản Claude của bạn.");return}
+      await dl.save({filename,data:blob});
+    }else{
+      const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=filename;a.click();
+    }
+    say("Đã xuất "+filename);
+  }catch(err){say("Chưa lưu được file. Hãy bấm “Xuất file PDF” để thử lại.")}
+  finally{ui()}
+};
+</script>
+</body>
+</html>
